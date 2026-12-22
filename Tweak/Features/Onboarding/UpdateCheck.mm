@@ -13,7 +13,7 @@
 static NSString * const YTKACEUpdateAlertsKey = @"YTKACE.Preference.App.UpdateAlerts";
 static NSString * const YTKACEUpdateLastCheckKey = @"YTKACE.State.UpdateLastCheck";
 static NSString * const YTKACEUpdateShownVersionKey = @"YTKACE.State.UpdateShownVersion";
-static NSString * const YTKACELatestReleaseURL = @"https://github.com/itzzace/ytkace/releases/latest";
+static NSString * const YTKACELatestReleaseURL = @"https://github.com/oexi/ytkace/releases/latest";
 static const NSTimeInterval YTKACEUpdateCheckInterval = 24.0 * 60.0 * 60.0;
 
 static BOOL YTKACEUpdateCheckRunning;
