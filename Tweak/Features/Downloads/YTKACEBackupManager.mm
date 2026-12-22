@@ -103,7 +103,7 @@ static NSDictionary *YTKACEBackupSettings(void) {
     NSSet *named = [NSSet setWithArray:@[
         @"YTKACE.Preference.Playback.WiFiQuality", @"YTKACE.Preference.Playback.CellularQuality", @"YTKACE.Preference.SponsorBlock.Mode",
         @"YTKACE.Preference.SponsorBlock.Enabled", @"YTKACE.Preference.Downloads.ClearOnStartup",
-        @"YTKACE.Preference.SponsorBlock.AudioFeedback"
+        @"YTKACE.Preference.SponsorBlock.AudioFeedback", @"autoSkipShorts"
     ]];
     [domain enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
         (void)stop;
@@ -129,6 +129,15 @@ static void YTKACEApplyBackupSettings(NSDictionary *settings) {
         return;
     }
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    // A restore replaces YTKACE's settings: ones the backup doesn't have go
+    // back to their defaults instead of staying as they were.
+    NSUInteger cleared = 0;
+    for (NSString *key in [defaults dictionaryRepresentation].allKeys) {
+        if ([key hasPrefix:@"YTKACE.Preference."] && settings[key] == nil) {
+            [defaults removeObjectForKey:key];
+            cleared++;
+        }
+    }
     __block NSUInteger applied = 0;
     [settings enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
         (void)stop;
@@ -138,8 +147,8 @@ static void YTKACEApplyBackupSettings(NSDictionary *settings) {
         }
     }];
     [defaults synchronize];
-    YTKACEDownloadLog(@"backup", @"restored %lu of %lu settings",
-                      (unsigned long)applied, (unsigned long)settings.count);
+    YTKACEDownloadLog(@"backup", @"restored %lu of %lu settings, cleared %lu",
+                      (unsigned long)applied, (unsigned long)settings.count, (unsigned long)cleared);
 }
 
 static uint32_t YTKACECRCAndSize(NSURL *URL, uint64_t *size, NSError **error) {
@@ -360,7 +369,7 @@ static BOOL YTKACEHasBackupSpace(NSURL *URL,
     return NO;
 }
 
-static NSArray<NSDictionary *> *YTKACEBackupEntries(NSError **error) {
+static NSArray<NSDictionary *> *YTKACEBackupEntries(BOOL includeDownloads, NSError **error) {
     NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *root = YTKACEApplicationSupportDirectory();
     NSURL *settingsURL = [root URLByAppendingPathComponent:@"SettingsBackup.plist"];
@@ -371,6 +380,7 @@ static NSArray<NSDictionary *> *YTKACEBackupEntries(NSError **error) {
     NSMutableArray<NSDictionary *> *entries = [NSMutableArray arrayWithObject:@{
         @"url": settingsURL, @"name": @"SettingsBackup.plist"
     }];
+    if (!includeDownloads) return entries;
     NSURL *downloads = [root URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
     NSDirectoryEnumerator<NSURL *> *items = [manager enumeratorAtURL:downloads
         includingPropertiesForKeys:@[NSURLIsRegularFileKey]
@@ -570,6 +580,11 @@ static void YTKACERestoreDownloads(NSURL *source, NSURL *destination) {
 @implementation YTKACEBackupManager
 
 + (void)createBackupWithCompletion:(YTKACEBackupCreationCompletion)completion {
+    [self createBackupIncludingDownloads:YES completion:completion];
+}
+
++ (void)createBackupIncludingDownloads:(BOOL)includeDownloads
+                            completion:(YTKACEBackupCreationCompletion)completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
             NSError *error = nil;
@@ -584,10 +599,10 @@ static void YTKACERestoreDownloads(NSURL *source, NSURL *destination) {
                   withIntermediateDirectories:YES attributes:nil error:&error];
                 NSDateFormatter *formatter = [NSDateFormatter new];
                 formatter.dateFormat = @"yyyyMMdd-HHmmss";
-                NSString *name = [NSString stringWithFormat:@"YTKACE-Backup-%@.zip",
-                    [formatter stringFromDate:NSDate.date]];
+                NSString *name = [NSString stringWithFormat:@"YTKACE-%@-%@.zip",
+                    includeDownloads ? @"Backup" : @"Settings", [formatter stringFromDate:NSDate.date]];
                 URL = error == nil ? [backups URLByAppendingPathComponent:name] : nil;
-                NSArray *entries = error == nil ? YTKACEBackupEntries(&error) : nil;
+                NSArray *entries = error == nil ? YTKACEBackupEntries(includeDownloads, &error) : nil;
                 uint64_t size = entries == nil ? 0 : YTKACEBackupSize(entries);
                 if (entries != nil && !YTKACEHasBackupSpace(backups, size, &error)) {
                     entries = nil;

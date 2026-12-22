@@ -215,6 +215,12 @@ void YTKACEBuildNativeOnesieRequest(
     });
 }
 
+// Newer YouTube versions renamed this to MLOnesieRequestFactoryImpl.
+static NSString *YTKACEOnesieFactoryClass(void) {
+    return NSClassFromString(@"MLOnesieRequestFactoryImpl") != Nil ? @"MLOnesieRequestFactoryImpl"
+                                                                    : @"MLOnesieRequestFactory";
+}
+
 static id YTKACEOnesieRequest(id receiver,
                               SEL selector,
                               id playerRequest,
@@ -313,6 +319,7 @@ static id YTKACEHAMBuildURLRequest(id receiver, SEL selector) {
                 [nativeRequest setValue:nil forHTTPHeaderField:@"Content-Encoding"];
             }
             YTKACESABRSetNativeRequest(nativeRequest);
+            if (YTKACETVPlaybackEnabled()) return YTKACETVRewriteStreamRequest(request, rawBody);
         }
     }
     return result;
@@ -494,6 +501,7 @@ static void YTKACEMakePlayerRequest(id receiver,
                                     id responseBlock,
                                     id errorBlock) {
     YTKACECaptureService(receiver, request);
+    if (YTKACETVPlaybackEnabled()) YTKACETVPrefetch(YTKACERequestVideoID(request));
     if (OriginalMakePlayerRequest != NULL) {
         ((void (*)(id, SEL, id, id, id))OriginalMakePlayerRequest)(
             receiver, selector, request,
@@ -508,6 +516,7 @@ static id YTKACEMakePlaybackRequest(id receiver,
                                     id responseBlock,
                                     id errorBlock) {
     YTKACECaptureService(receiver, request);
+    if (YTKACETVPlaybackEnabled()) YTKACETVPrefetch(YTKACERequestVideoID(request));
     @synchronized (YTKACESABRDownloader.class) {
         YTKACELastPlaybackRequest = YTKACECopyObject(request);
         NSString *videoID = YTKACERequestVideoID(request);
@@ -728,13 +737,13 @@ static void YTKACEInstallPlayerServiceHook(void) {
         &OriginalFactoryRequestExtended
     );
     BOOL onesieInstalled = YTKACEInstallInstanceHook(
-        @"MLOnesieRequestFactory",
+        YTKACEOnesieFactoryClass(),
         @"onesieRequestForPlayerRequest:dataLoader:context:cryptor:requestNumber:error:",
         (IMP)YTKACEOnesieRequest,
         &OriginalOnesieRequest
     );
     BOOL onesieAsyncInstalled = YTKACEInstallInstanceHook(
-        @"MLOnesieRequestFactory",
+        YTKACEOnesieFactoryClass(),
         @"onesieRequestForPlayerRequest:authorization:dataLoader:context:cryptor:requestNumber:completionHandler:",
         (IMP)YTKACEOnesieRequestAsync,
         &OriginalOnesieRequestAsync
@@ -923,9 +932,11 @@ static void YTKACEShowMenuCompletion(id receiver, SEL selector, id renderer,
                                      BOOL log, id responder, id completion) {
     YTKACECaptureMenuSource(view);
     if (OriginalShowMenuCompletion == NULL) return;
+    YTKACEPrepareNativeMenu(view);
     ((void (*)(id, SEL, id, id, id, id, BOOL, BOOL, id, id))
         OriginalShowMenuCompletion)(receiver, selector, renderer, view, entry,
                                     block, cancel, log, responder, completion);
+    YTKACEPrepareNativeMenu(nil);
 }
 
 static void YTKACEShowMenuSkipCompletion(id receiver, SEL selector, id renderer,
@@ -934,10 +945,12 @@ static void YTKACEShowMenuSkipCompletion(id receiver, SEL selector, id renderer,
                                          id responder, id completion) {
     YTKACECaptureMenuSource(view);
     if (OriginalShowMenuSkipCompletion == NULL) return;
+    YTKACEPrepareNativeMenu(view);
     ((void (*)(id, SEL, id, id, id, id, BOOL, BOOL, BOOL, id, id))
         OriginalShowMenuSkipCompletion)(receiver, selector, renderer, view,
                                         entry, block, cancel, log, skip,
                                         responder, completion);
+    YTKACEPrepareNativeMenu(nil);
 }
 
 static NSString *YTKACEMenuItemIcon(id renderer) {
@@ -1000,6 +1013,7 @@ static id YTKACEActionsForRenderersLog(id receiver, SEL selector, id renderers,
     id actions = ((id (*)(id, SEL, id, id, id, BOOL, id))OriginalActionsForRenderersLog)(
         receiver, selector, renderers, view, entry, log, responder);
     YTKACERouteSpeedMenuItem(renderers, actions, view, responder);
+    YTKACEQueueWrapMenuActions(renderers, actions);
     return YTKACEAiSListAppendMenuAction(allRenderers, actions);
 }
 
@@ -1430,7 +1444,7 @@ void YTKACEInstallDownloadHooks(void) {
                               (IMP)YTKACESetPoToken,
                               &OriginalSetPoToken);
     YTKACEInstallPlayerServiceHook();
-    YTKACEInstallInstanceHook(@"MLOnesieRequestFactory",
+    YTKACEInstallInstanceHook(YTKACEOnesieFactoryClass(),
                               @"onesieRequestForPlayerRequest:dataLoader:context:cryptor:requestNumber:error:",
                               (IMP)YTKACEOnesieRequest,
                               &OriginalOnesieRequest);

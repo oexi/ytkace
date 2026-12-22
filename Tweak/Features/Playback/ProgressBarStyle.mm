@@ -379,6 +379,16 @@ static void YTKACEModularBarLayout(UIView *receiver, SEL selector) {
     if (OriginalModularBarLayout != NULL) {
         ((void (*)(id, SEL))OriginalModularBarLayout)(receiver, selector);
     }
+    // Remove Progress Bar in Shorts. Shorts' bar sits on the tab bar, the
+    // only place a player bar is attached to it.
+    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Shorts.ProgressHidden")) {
+        for (UIView *node = receiver.superview; node != nil; node = node.superview) {
+            if (YTKACEIsPivotBarView(node)) {
+                receiver.hidden = YES;
+                return;
+            }
+        }
+    }
     if (YTKACEProgressStyle() == 0) return;
     YTKACEPaintLayers(receiver.layer, YTKACEPlayedColor(), YTKACEScrubberColor(), 0);
     UIView *node = receiver;
@@ -509,27 +519,6 @@ static UIView *YTKACEFindProgressView(UIView *view, NSUInteger depth) {
         if (found != nil) return found;
     }
     return nil;
-}
-
-void YTKACEStyleProgressLayer(CALayer *layer, CGFloat trackWidth) {
-    if (layer == nil) return;
-    if (YTKACEProgressStyle() == 0) return;
-    CGFloat width = CGRectGetWidth(layer.bounds);
-    CGFloat height = CGRectGetHeight(layer.bounds);
-    if (width < 1.0 || height < 1.0) return;
-    if (trackWidth < width) trackWidth = width;
-    if (YTKACEProgressStyle() == 2) {
-        UIImage *fill = YTKACEThumbBarImage(width, height, trackWidth);
-        layer.backgroundColor = YTKACEMainColor().CGColor;
-        if (fill.CGImage != NULL) {
-            layer.contents = (__bridge id)fill.CGImage;
-            layer.contentsScale = fill.scale;
-            layer.contentsGravity = kCAGravityResize;
-        }
-    } else {
-        layer.contents = nil;
-        layer.backgroundColor = YTKACEMainColor().CGColor;
-    }
 }
 
 void YTKACEApplyProgressStyleToBar(UIView *bar) {
@@ -767,10 +756,13 @@ static void YTKACETintInlineSliders(UIView *view, NSUInteger depth) {
     }
 }
 
+void YTKACESponsorMarkInlineScrubber(UIView *bar);
+
 static void YTKACEInlineScrubberLayout(UIView *receiver, SEL selector) {
     if (OriginalInlineScrubberLayout != NULL) {
         ((void (*)(id, SEL))OriginalInlineScrubberLayout)(receiver, selector);
     }
+    YTKACESponsorMarkInlineScrubber(receiver);
     if (YTKACEProgressStyle() == 0) return;
     YTKACETintInlineSliders(receiver, 0);
 }

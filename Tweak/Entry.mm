@@ -1,7 +1,11 @@
+#import "Features/Experiments/ExperimentFlags.h"
+#import "Features/Interface/OpenLink.h"
+void YTKACEInstallPlayerExtrasHooks(void);
 #import "YTKACE.h"
 #import "Features/Downloads/SABRDownloader.h"
 #import "Features/Downloads/DownloadLog.h"
 #import "Features/SponsorBlock/DeArrow.h"
+#import "Features/Playback/YouTubeVolume.h"
 #import "Runtime/Preferences.h"
 
 #import <UIKit/UIKit.h>
@@ -20,7 +24,10 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallSponsorBlockHooks();
     YTKACEInstallDeArrow();
     YTKACEInstallOLEDHooks();
+    YTKACEInstallLowContrastHooks();
     YTKACEInstallStartupHooks();
+    YTKACEInstallFontHooks();
+    YTKACEInstallCommentGIFHooks();
     YTKACEInstallPremiumLogoHooks();
     YTKACEInstallBackgroundPlaybackHooks();
     YTKACEInstallSpeedHooks();
@@ -33,6 +40,7 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallHapticHooks();
     YTKACEInstallAutoplayHooks();
     YTKACEInstallCaptionHooks();
+    YTKACEInstallAirPlayCaptionHooks();
     YTKACEInstallTranscriptHooks();
     YTKACEInstallSleepTimerHooks();
     YTKACEInstallPiPHooks();
@@ -50,17 +58,23 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallShortsLimitHooks();
     YTKACEInstallShortsStartupHooks();
     YTKACEInstallShortsPinchHooks();
+    YTKACEInstallShortsCommentsSwipeHooks();
+    YTKACEInstallPiPCaptionsHooks();
     YTKACEInstallShortsPiPHooks();
     YTKACEInstallProgressBarHooks();
     YTKACEInstallStreamingHooks();
     YTKACEInstallHLSPlaybackHooks();
+    YTKACEInstallTVPlaybackHooks();
+    YTKACEInstallUpdateCheck();
     YTKACEInstallShortsHooks();
+    YTKACEInstallShortsFeedFilterHooks();
     YTKACEInstallTabBarHooks();
     YTKACEInstallDuoTabBarHooks();
     YTKACEInstallDuoDeskPlayerHooks();
     YTKACEInstallDuoStatusBarHooks();
     YTKACEInstallNavigationBehaviorHooks();
     YTKACEInstallPlayerGestureHooks();
+    YTKACEInstallYouTubeVolumeHooks();
     YTKACEInstallOverlayVisibilityHooks();
     YTKACEInstallContentVisibilityHooks();
     YTKACEInstallNavigationVisibilityHooks();
@@ -69,8 +83,13 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallProfilePictureHooks();
     YTKACEInstallPostImageSaverHooks();
     YTKACEInstallNativeShareHooks();
+    YTKACEInstallReturnDislikeHooks();
     YTKACEInstallSettingsEntryHooks();
     YTKACEInstallNativeSettingsHooks();
+    YTKACEInstallPlayerExtrasHooks();
+    YTKACEWatchCopiedLinks();
+    // Last, so it can tell which flags YTKACE already hooks.
+    YTKACEInstallExperimentHooks();
 }
 
 __attribute__((constructor))

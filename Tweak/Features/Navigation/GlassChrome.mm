@@ -8,6 +8,10 @@
 
 static IMP OriginalTopMoveToWindow;
 static IMP OriginalTopMoveToSuperview;
+static IMP OriginalTopLayout;
+static IMP OriginalTopPointInside;
+static IMP OriginalTopDidAddSubview;
+static IMP OriginalTopSetFrame;
 static IMP OriginalHeaderLayout;
 static IMP OriginalMultiSearchLayout;
 static IMP OriginalSettingsLayout;
@@ -28,6 +32,7 @@ static const void *YTKACEHeaderTouchedAssociation = &YTKACEHeaderTouchedAssociat
 static const void *YTKACESettingsTouchedAssociation = &YTKACESettingsTouchedAssociation;
 static const void *YTKACEPillGlassAssociation = &YTKACEPillGlassAssociation;
 static const void *YTKACELeftGlassAssociation = &YTKACELeftGlassAssociation;
+static const void *YTKACELeftRestGlassAssociation = &YTKACELeftRestGlassAssociation;
 static const void *YTKACEWrapGlassAssociation = &YTKACEWrapGlassAssociation;
 static const void *YTKACESideGlassAssociation = &YTKACESideGlassAssociation;
 static const void *YTKACESideButtonsAssociation = &YTKACESideButtonsAssociation;
@@ -122,7 +127,14 @@ static BOOL YTKACENativeButtons(void) {
 static void YTKACERestoreButtonsForKey(UIView *container, const void *key) {
     UIVisualEffectView *glass = objc_getAssociatedObject(container, key);
     if (glass.superview != container) return;
-    for (UIView *subview in glass.contentView.subviews.copy) [container addSubview:subview];
+    for (UIView *subview in glass.contentView.subviews.copy) {
+        // YTKACE's copy only lives in the glass; the original shows again.
+        if (subview.tag == 0x59544B51) {
+            [subview removeFromSuperview];
+            continue;
+        }
+        [container addSubview:subview];
+    }
 }
 
 static void YTKACERestoreButtons(UIView *container) {
@@ -149,6 +161,49 @@ static CGFloat YTKACEResultsSearchHeight(UIView *container) {
     return 0.0;
 }
 
+// YTKACE's own top bar button (the playlist download) lives next to
+// YouTube's row; the row's glass pill stretches over it so they share one pill.
+static UIView *YTKACETopGlassCompanion(UIView *container) {
+    for (UIView *sibling in container.superview.subviews) {
+        if (sibling == container || sibling.hidden || sibling.alpha <= 0.01) continue;
+        if (sibling.tag == 0x59544B50 || [sibling viewWithTag:0x59544B50] != nil) return sibling;
+    }
+    return nil;
+}
+
+// YouTube's buttons sit inside the glass, so they stretch and move with it.
+// YTKACE's button belongs to another bar, so a copy of it goes inside the
+// glass and the original stays as an invisible placeholder for the layout.
+static const void *YTKACECompanionMirrorAssociation = &YTKACECompanionMirrorAssociation;
+
+static void YTKACEMirrorCompanion(UIView *companion, UIVisualEffectView *glass) {
+    UIButton *source = companion.tag == 0x59544B50 && [companion isKindOfClass:UIButton.class]
+        ? (UIButton *)companion : (UIButton *)[companion viewWithTag:0x59544B50];
+    if (![source isKindOfClass:UIButton.class]) return;
+    UIButton *mirror = objc_getAssociatedObject(companion, YTKACECompanionMirrorAssociation);
+    if (mirror == nil) {
+        mirror = [UIButton buttonWithType:UIButtonTypeSystem];
+        mirror.tag = 0x59544B51;
+        for (id target in source.allTargets) {
+            for (NSString *action in [source actionsForTarget:target
+                                              forControlEvent:UIControlEventTouchUpInside]) {
+                [mirror addTarget:target action:NSSelectorFromString(action)
+                 forControlEvents:UIControlEventTouchUpInside];
+            }
+        }
+        objc_setAssociatedObject(companion, YTKACECompanionMirrorAssociation, mirror,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    mirror.accessibilityLabel = source.accessibilityLabel;
+    mirror.tintColor = source.tintColor;
+    [mirror setImage:[source imageForState:UIControlStateNormal] forState:UIControlStateNormal];
+    if (mirror.superview != glass.contentView) [glass.contentView addSubview:mirror];
+    mirror.frame = [companion convertRect:companion.bounds toView:glass.contentView];
+    source.alpha = 0.0;
+    companion.userInteractionEnabled = NO;
+    source.userInteractionEnabled = NO;
+}
+
 static void YTKACEApplyNativeGlass(UIView *container, const void *key) {
     UIVisualEffectView *glass = YTKACEChromeGlass(container, key);
     if (glass.superview != container) {
@@ -169,6 +224,13 @@ static void YTKACEApplyNativeGlass(UIView *container, const void *key) {
     if (compact > 20.0 && compact < CGRectGetHeight(target) - 1.0) {
         CGFloat inset = (CGRectGetHeight(target) - compact) * 0.5;
         target = CGRectInset(target, inset, inset);
+    }
+    UIView *companion = key == YTKACETopGlassAssociation ? YTKACETopGlassCompanion(container) : nil;
+    if (companion != nil) {
+        CGRect extra = [companion convertRect:companion.bounds toView:container];
+        CGFloat minX = MIN(CGRectGetMinX(target), CGRectGetMinX(extra));
+        CGFloat maxX = MAX(CGRectGetMaxX(target), CGRectGetMaxX(extra));
+        target = CGRectMake(minX, CGRectGetMinY(target), maxX - minX, CGRectGetHeight(target));
     }
     for (UIView *subview in container.subviews.copy) {
         if (subview == glass) continue;
@@ -193,6 +255,7 @@ static void YTKACEApplyNativeGlass(UIView *container, const void *key) {
         }
     }
     container.backgroundColor = UIColor.clearColor;
+    if (companion != nil) YTKACEMirrorCompanion(companion, glass);
     YTKACEQuietButtonsIn(glass.contentView);
 }
 
@@ -322,6 +385,82 @@ static void YTKACECollectHeaderButtons(UIView *view, NSMutableArray<UIButton *> 
     }
 }
 
+// A pushed page's left row holds a back button and, on You, the Accounts pill. One glass
+// around both drew the pill inside a wider pill, so each gets its own glass, the way iOS
+// separates bar items.
+static UIVisualEffectView *YTKACEInteractiveRowGlass(UIView *row, const void *key) {
+    UIVisualEffectView *glass = YTKACEChromeGlass(row, key);
+    if (glass.superview != row) {
+        [glass removeFromSuperview];
+        SEL interactive = NSSelectorFromString(@"setInteractive:");
+        if ([glass.effect respondsToSelector:interactive]) {
+            UIVisualEffect *copy = [glass.effect copy];
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(copy, interactive, YES);
+            glass.effect = copy;
+        }
+        [row insertSubview:glass atIndex:0];
+    }
+    glass.userInteractionEnabled = YES;
+    glass.clipsToBounds = NO;
+    return glass;
+}
+
+static void YTKACEFitRowGlass(UIVisualEffectView *glass, NSArray<UIView *> *items) {
+    CGRect target = CGRectNull;
+    for (UIView *item in items) {
+        if (item.superview != glass.contentView) {
+            CGRect frame = [item.superview convertRect:item.frame toView:glass.superview];
+            [glass.contentView addSubview:item];
+            item.frame = frame;
+        }
+        target = CGRectUnion(target, item.frame);
+    }
+    if (CGRectIsNull(target)) return;
+    glass.frame = target;
+    glass.layer.cornerRadius = CGRectGetHeight(target) * 0.5;
+    CGRect content = glass.contentView.bounds;
+    content.origin = target.origin;
+    glass.contentView.bounds = content;
+    YTKACEQuietButtonsIn(glass.contentView);
+}
+
+// YES when the row was split; NO leaves it to the single glass.
+static BOOL YTKACEApplySplitLeftGlass(UIView *row) {
+    UIVisualEffectView *first = objc_getAssociatedObject(row, YTKACELeftGlassAssociation);
+    UIVisualEffectView *rest = objc_getAssociatedObject(row, YTKACELeftRestGlassAssociation);
+    NSMutableArray<UIView *> *items = [NSMutableArray array];
+    for (UIView *host in @[row, first.contentView ?: row, rest.contentView ?: row]) {
+        if (host == row && [items count] != 0) continue;
+        for (UIView *subview in host.subviews) {
+            if (subview == first || subview == rest || subview.tag == 0x59544B51) continue;
+            if (![items containsObject:subview]) [items addObject:subview];
+        }
+    }
+    UIView *back = nil;
+    NSMutableArray<UIView *> *others = [NSMutableArray array];
+    for (UIView *item in items) {
+        if (item.hidden || item.alpha <= 0.01 || CGRectIsEmpty(item.bounds)) continue;
+        if (back == nil && [item.accessibilityIdentifier containsString:@"back.button"]) back = item;
+        else [others addObject:item];
+    }
+    if (back == nil || others.count == 0) {
+        // Not a back button plus more: put the second glass's items back for the single glass.
+        if (rest.superview == row) {
+            for (UIView *subview in rest.contentView.subviews.copy) {
+                CGRect frame = [rest.contentView convertRect:subview.frame toView:row];
+                [row addSubview:subview];
+                subview.frame = frame;
+            }
+            [rest removeFromSuperview];
+        }
+        return NO;
+    }
+    YTKACEFitRowGlass(YTKACEInteractiveRowGlass(row, YTKACELeftGlassAssociation), @[back]);
+    YTKACEFitRowGlass(YTKACEInteractiveRowGlass(row, YTKACELeftRestGlassAssociation), others);
+    row.backgroundColor = UIColor.clearColor;
+    return YES;
+}
+
 static void YTKACEUpdateHeader(UIView *header) {
     UIVisualEffectView *existing = objc_getAssociatedObject(header, YTKACEHeaderGlassAssociation);
     if (!YTKACEGlassChromeEnabled() || header.window == nil || CGRectIsEmpty(header.bounds)) {
@@ -339,6 +478,8 @@ static void YTKACEUpdateHeader(UIView *header) {
         for (UIView *row in rows) {
             YTKACERestoreButtonsForKey(row, YTKACELeftGlassAssociation);
             YTKACERemoveChromeGlass(row, YTKACELeftGlassAssociation);
+            YTKACERestoreButtonsForKey(row, YTKACELeftRestGlassAssociation);
+            YTKACERemoveChromeGlass(row, YTKACELeftRestGlassAssociation);
         }
         return;
     }
@@ -366,7 +507,7 @@ static void YTKACEUpdateHeader(UIView *header) {
     }
     if (YTKACENativeButtons() && row != nil && row != header) {
         [existing removeFromSuperview];
-        YTKACEApplyNativeGlass(row, YTKACELeftGlassAssociation);
+        if (!YTKACEApplySplitLeftGlass(row)) YTKACEApplyNativeGlass(row, YTKACELeftGlassAssociation);
         return;
     }
     YTKACEPlaceCircle(header, YTKACEHeaderGlassAssociation, best, header);
@@ -751,6 +892,64 @@ static void YTKACETopMoveToWindow(UIView *receiver, SEL selector) {
     YTKACETopRefreshSoon(receiver);
 }
 
+// The row's buttons change after it first shows (coming back to the app,
+// YTKACE's playlist button); the pill is sized again on every layout so it
+// never keeps an old size.
+static void YTKACETopLayout(UIView *receiver, SEL selector) {
+    if (selector != NULL && OriginalTopLayout != NULL) {
+        ((void (*)(id, SEL))OriginalTopLayout)(receiver, selector);
+    }
+    static BOOL applying;
+    if (receiver == nil || applying || receiver.window == nil) return;
+    // Skip when neither the row nor YTKACE's button beside it moved.
+    UIView *companion = YTKACETopGlassCompanion(receiver);
+    NSString *shape = [NSString stringWithFormat:@"%@|%@|%d",
+        NSStringFromCGRect(receiver.bounds),
+        companion == nil ? @"" : NSStringFromCGRect([companion convertRect:companion.bounds toView:receiver]),
+        YTKACEGlassChromeEnabled()];
+    static const void *shapeKey = &shapeKey;
+    if ([objc_getAssociatedObject(receiver, shapeKey) isEqualToString:shape] &&
+        objc_getAssociatedObject(receiver, YTKACETopGlassAssociation) != nil) {
+        return;
+    }
+    objc_setAssociatedObject(receiver, shapeKey, shape, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    applying = YES;
+    YTKACEApplyTopNavigationGlass(receiver);
+    applying = NO;
+}
+
+// The glass stretches past the row over YTKACE's button; touches there have
+// to reach the glass and the button copy inside it.
+static BOOL YTKACETopPointInside(UIView *receiver, SEL selector, CGPoint point, UIEvent *event) {
+    BOOL inside = OriginalTopPointInside != NULL
+        ? ((BOOL (*)(id, SEL, CGPoint, id))OriginalTopPointInside)(receiver, selector, point, event)
+        : NO;
+    if (inside) return YES;
+    UIView *glass = objc_getAssociatedObject(receiver, YTKACETopGlassAssociation);
+    return glass.superview == receiver && !glass.hidden && CGRectContainsPoint(glass.frame, point);
+}
+
+static void YTKACETopLayout(UIView *receiver, SEL selector);
+
+// YouTube adds buttons to the row (the gear on the You tab) and resizes it
+// after it first shows, without laying it out again.
+static void YTKACETopDidAddSubview(UIView *receiver, SEL selector, UIView *subview) {
+    if (OriginalTopDidAddSubview != NULL) {
+        ((void (*)(id, SEL, id))OriginalTopDidAddSubview)(receiver, selector, subview);
+    }
+    if ([subview isKindOfClass:UIVisualEffectView.class]) return;
+    __weak UIView *weakRow = receiver;
+    dispatch_async(dispatch_get_main_queue(), ^{ YTKACETopLayout(weakRow, NULL); });
+}
+
+static void YTKACETopSetFrame(UIView *receiver, SEL selector, CGRect frame) {
+    CGSize before = receiver.bounds.size;
+    if (OriginalTopSetFrame != NULL) ((void (*)(id, SEL, CGRect))OriginalTopSetFrame)(receiver, selector, frame);
+    if (CGSizeEqualToSize(before, receiver.bounds.size)) return;
+    __weak UIView *weakRow = receiver;
+    dispatch_async(dispatch_get_main_queue(), ^{ YTKACETopLayout(weakRow, NULL); });
+}
+
 static void YTKACETopMoveToSuperview(UIView *receiver, SEL selector) {
     if (OriginalTopMoveToSuperview != NULL) ((void (*)(id, SEL))OriginalTopMoveToSuperview)(receiver, selector);
     YTKACETopRefreshSoon(receiver);
@@ -766,6 +965,14 @@ __attribute__((constructor)) static void YTKACEInstallGlassChrome(void) {
                               (IMP)YTKACETopMoveToWindow, &OriginalTopMoveToWindow);
     YTKACEInstallInstanceHook(@"YTRightNavigationButtons", @"didMoveToSuperview",
                               (IMP)YTKACETopMoveToSuperview, &OriginalTopMoveToSuperview);
+    YTKACEInstallInstanceHook(@"YTRightNavigationButtons", @"layoutSubviews",
+                              (IMP)YTKACETopLayout, &OriginalTopLayout);
+    YTKACEInstallInstanceHook(@"YTRightNavigationButtons", @"pointInside:withEvent:",
+                              (IMP)YTKACETopPointInside, &OriginalTopPointInside);
+    YTKACEInstallInstanceHook(@"YTRightNavigationButtons", @"didAddSubview:",
+                              (IMP)YTKACETopDidAddSubview, &OriginalTopDidAddSubview);
+    YTKACEInstallInstanceHook(@"YTRightNavigationButtons", @"setFrame:",
+                              (IMP)YTKACETopSetFrame, &OriginalTopSetFrame);
     if (!YTKACEGlassChromeEnabled()) return;
     YTKACEInstallInstanceHook(@"YTMultiLineSearchBarView", @"layoutSubviews",
                                            (IMP)YTKACEMultiSearchLayout, &OriginalMultiSearchLayout);

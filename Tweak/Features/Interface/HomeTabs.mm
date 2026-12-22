@@ -33,9 +33,19 @@ static IMP OriginalFoxScrollableTabs;
 static IMP OriginalFoxCollapsingTabs;
 static IMP OriginalFoxIosCollapsingTabs;
 
+static BOOL YTKACEFoxTabsSeen;
+
+// Home and Subscriptions tabs at the top of Home, which sit where the filter
+// chips used to be.
+BOOL YTKACEHomeTabsLayoutActive(void) {
+    return YTKACEFoxTabsSeen && !YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomeTabsHidden");
+}
+
 static BOOL YTKACEFoxFlag(IMP original, id receiver, SEL selector) {
+    BOOL value = original != NULL && ((BOOL (*)(id, SEL))original)(receiver, selector);
+    if (value) YTKACEFoxTabsSeen = YES;
     if (YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomeTabsHidden")) return NO;
-    return original != NULL && ((BOOL (*)(id, SEL))original)(receiver, selector);
+    return value;
 }
 
 static BOOL YTKACEFoxScrollableTabs(id receiver, SEL selector) {
@@ -195,7 +205,24 @@ static void YTKACEHomeBuildChips(NSArray *tabs, id home) {
     YTKACEHomeSet(list, @"setHeader:", newHeader);
 }
 
+// Notes when Home comes with its Home and Subscriptions tabs. YouTube can turn
+// that layout on from the server without the flags above.
+static void YTKACENoteHomeTabs(id single) {
+    NSArray *tabs = YTKACEHomeObject(single, @"tabsArray");
+    if (![tabs isKindOfClass:NSArray.class] || tabs.count < 2) return;
+    for (id tab in tabs) {
+        NSString *browseID = YTKACEHomeTabBrowseID(tab);
+        if ([browseID isEqualToString:@"FEwhat_to_watch"] ||
+            [browseID isEqualToString:@"FEsubscriptions"]) {
+            if (!YTKACEFoxTabsSeen) YTKACEDebugLog(@"topics", @"home tabs layout seen");
+            YTKACEFoxTabsSeen = YES;
+            return;
+        }
+    }
+}
+
 static void YTKACETrimHomeTabsInRenderer(id single) {
+    YTKACENoteHomeTabs(single);
     if (!YTKACEFeatureEnabled(@"YTKACE.Preference.Feed.HomeTabsHidden")) return;
     NSMutableArray *tabs = YTKACEHomeObject(single, @"tabsArray");
     if (![tabs isKindOfClass:NSMutableArray.class] || tabs.count < 2) return;
@@ -267,8 +294,92 @@ static BOOL YTKACEIsHomeContinuation(NSString *token) {
     return data.length != 0 && [data rangeOfData:needle options:0 range:NSMakeRange(0, data.length)].location != NSNotFound;
 }
 
+static NSData *YTKACEDecodeToken(NSString *token) {
+    if (![token isKindOfClass:NSString.class] || token.length < 8) return nil;
+    NSString *base64 = [[token stringByReplacingOccurrencesOfString:@"-" withString:@"+"]
+        stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
+    base64 = [base64 stringByRemovingPercentEncoding] ?: base64;
+    while (base64.length % 4 != 0) base64 = [base64 stringByAppendingString:@"="];
+    return [[NSData alloc] initWithBase64EncodedString:base64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+}
+
+// Tokens nest base64 inside base64, so look in each decoded layer.
+static BOOL YTKACETokenMatches(NSString *token, NSInteger depth, BOOL (^test)(NSData *layer)) {
+    NSData *data = YTKACEDecodeToken(token);
+    if (data.length == 0) return NO;
+    if (test(data)) return YES;
+    if (depth <= 0) return NO;
+    const unsigned char *raw = (const unsigned char *)data.bytes;
+    NSUInteger start = NSNotFound;
+    for (NSUInteger i = 0; i <= data.length; i++) {
+        unsigned char c = i < data.length ? raw[i] : 0;
+        BOOL b64 = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '+' || c == '/' || c == '=' || c == '%';
+        if (b64 && start == NSNotFound) start = i;
+        if (!b64 && start != NSNotFound) {
+            // A run can start with a few protobuf bytes that look like
+            // base64, so try each of the four alignments.
+            for (NSUInteger skip = 0; skip < 4 && i - start - skip >= 12; skip++) {
+                NSString *run = [[NSString alloc] initWithBytes:raw + start + skip length:i - start - skip
+                                                       encoding:NSASCIIStringEncoding];
+                if (YTKACETokenMatches(run, depth - 1, test)) return YES;
+            }
+            start = NSNotFound;
+        }
+    }
+    return NO;
+}
+
+static BOOL YTKACEDataHas(NSData *data, NSData *needle) {
+    return [data rangeOfData:needle options:0 range:NSMakeRange(0, data.length)].location != NSNotFound;
+}
+
+// Home's Live tab or chip loads Home filtered to live streams. Remove Live
+// Videos from Home leaves that page alone since the user asked for them.
+// Tabs name the filter (ATTRIBUTE_FILTER_TYPE_LIVE); the older chips send
+// filter type 4 in a small message (12 02 08 04 1a).
+static BOOL YTKACEHomeLiveFilterOn;
+
+BOOL YTKACEHomeLiveFilterActive(void) {
+    return YTKACEHomeLiveFilterOn;
+}
+
+static BOOL YTKACEIsLiveFilterLayer(NSData *layer) {
+    static NSData *name, *chip;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        name = [@"ATTRIBUTE_FILTER_TYPE_LIVE" dataUsingEncoding:NSUTF8StringEncoding];
+        const unsigned char bytes[] = {0x12, 0x02, 0x08, 0x04, 0x1a};
+        chip = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    });
+    return YTKACEDataHas(layer, name) || YTKACEDataHas(layer, chip);
+}
+
+static void YTKACETrackHomeFilter(id request, id browseID) {
+    static NSData *home, *mini;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        home = [@"FEwhat_to_watch" dataUsingEncoding:NSUTF8StringEncoding];
+        mini = [@"FEmini_feed_what_to_watch" dataUsingEncoding:NSUTF8StringEncoding];
+    });
+    NSString *params = YTKACEHomeObject(request, @"params");
+    NSString *continuation = YTKACEHomeObject(request, @"continuation");
+    BOOL homeRequest = [browseID isKindOfClass:NSString.class] &&
+        ([browseID isEqualToString:@"FEwhat_to_watch"] || [browseID isEqualToString:@"FEmini_feed_what_to_watch"]);
+    if (!homeRequest) {
+        homeRequest = YTKACETokenMatches(continuation, 0, ^BOOL(NSData *layer) {
+            return YTKACEDataHas(layer, home) || YTKACEDataHas(layer, mini);
+        });
+    }
+    if (!homeRequest) return;
+    BOOL (^isLive)(NSData *) = ^BOOL(NSData *layer) { return YTKACEIsLiveFilterLayer(layer); };
+    const BOOL live = YTKACETokenMatches(params, 2, isLive) || YTKACETokenMatches(continuation, 3, isLive);
+    YTKACEHomeLiveFilterOn = live;
+}
+
 static void YTKACESpoofHomeRequest(id request) {
     id browseID = YTKACEHomeObject(request, @"browseId");
+    YTKACETrackHomeFilter(request, browseID);
     BOOL home = [browseID isKindOfClass:NSString.class] && [browseID isEqualToString:@"FEwhat_to_watch"];
     if (!home && YTKACEIsHomeContinuation(YTKACEHomeObject(request, @"continuation"))) home = YES;
     if (!home) return;

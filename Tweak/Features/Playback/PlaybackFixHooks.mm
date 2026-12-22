@@ -27,6 +27,8 @@
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
 #import "../Downloads/DownloadLog.h"
+#import "../../Runtime/Localization.h"
+#import <UIKit/UIKit.h>
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -53,7 +55,7 @@ NSInteger YTKACEPlaybackFixMode(void) {
     id stored = YTKACEPreferenceObject(@"YTKACE.Preference.Playback.FixMode");
     if ([stored respondsToSelector:@selector(integerValue)]) {
         const NSInteger mode = [stored integerValue];
-        return mode >= 0 && mode <= 2 ? mode : 0;
+        return mode >= 0 && mode <= 3 ? mode : 0;
     }
     if (YTKACEFeatureEnabled(@"YTKACE.Preference.Playback.HLSMode")) return 2;
     return YTKACEFeatureEnabled(YTKACEPlaybackFixKey) ? 1 : 0;
@@ -172,6 +174,165 @@ static void YTKACESeekToTime(id receiver, SEL selector, double time) {
     }
 }
 
+
+// The player's "Something went wrong" screen: add the real reason, a hint for
+// what to try in YTKACE, and a button that copies the log for an issue.
+static NSString *YTKACEErrorReason;
+static NSString *YTKACEErrorChain;
+static BOOL YTKACEErrorNetwork;
+static CFAbsoluteTime YTKACEErrorTime;
+static IMP OriginalErrorShowMessage;
+static IMP OriginalErrorLayout;
+static IMP OriginalErrorShowReason;
+static IMP OriginalErrorUpdateState;
+static const void *YTKACEErrorInfoKey = &YTKACEErrorInfoKey;
+
+static void YTKACERememberPlaybackError(id error) {
+    if (![error isKindOfClass:NSError.class]) return;
+    NSMutableArray<NSString *> *chain = [NSMutableArray array];
+    NSString *reason = nil;
+    BOOL network = NO;
+    NSError *current = error;
+    for (int depth = 0; current != nil && depth < 6; depth++) {
+        [chain addObject:[NSString stringWithFormat:@"%@ %ld", current.domain, (long)current.code]];
+        if ([current.domain isEqualToString:NSURLErrorDomain]) network = YES;
+        NSString *text = current.userInfo[NSLocalizedDescriptionKey];
+        if ([text isKindOfClass:NSString.class] && text.length != 0) reason = text;
+        current = current.userInfo[NSUnderlyingErrorKey];
+    }
+    YTKACEErrorReason = reason;
+    YTKACEErrorChain = [chain componentsJoinedByString:@" > "];
+    YTKACEErrorNetwork = network;
+    YTKACEErrorTime = CFAbsoluteTimeGetCurrent();
+    YTKACEDownloadLog(@"fix", @"player error %@ reason=%@", YTKACEErrorChain, reason ?: @"-");
+}
+
+static NSString *YTKACEErrorHint(void) {
+    if (YTKACEErrorNetwork) return YTKACELocalized(@"Check your connection and try again.");
+    NSString *fix = YTKACELocalized(@"Playback Fix");
+    // TV Streams fixes most refusals; if that's already on, HLS is the next thing to try.
+    NSString *option = YTKACEPlaybackFixMode() == 3 ? YTKACELocalized(@"HLS Streams") : YTKACELocalized(@"TV Streams");
+    return [NSString stringWithFormat:YTKACELocalized(@"Try %@ > %@ in YTKACE settings."), fix, option];
+}
+
+@interface YTKACEErrorInfo : NSObject
+@property(nonatomic, strong) UILabel *detail;
+@end
+
+@implementation YTKACEErrorInfo
+@end
+
+static UIView *YTKACEErrorSubview(UIView *view, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (![view respondsToSelector:selector]) return nil;
+    id value = ((id (*)(id, SEL))objc_msgSend)(view, selector);
+    return [value isKindOfClass:UIView.class] ? value : nil;
+}
+
+static void YTKACEErrorAttach(UIView *receiver) {
+    YTKACEErrorInfo *info = objc_getAssociatedObject(receiver, YTKACEErrorInfoKey);
+    // The reason is only shown when the player itself just failed; the hint
+    // shows on every error screen, since errors YouTube offers no retry for
+    // (and ones from the server response, with no player error) are often
+    // fixed by HLS too.
+    const BOOL fresh = YTKACEErrorTime != 0 && CFAbsoluteTimeGetCurrent() - YTKACEErrorTime < 10.0;
+    if (info == nil) {
+        info = [YTKACEErrorInfo new];
+        UILabel *detail = [UILabel new];
+        detail.numberOfLines = 2;
+        detail.lineBreakMode = NSLineBreakByTruncatingTail;
+        detail.textAlignment = NSTextAlignmentCenter;
+        detail.font = [UIFont systemFontOfSize:11.0];
+        detail.textColor = [UIColor colorWithWhite:1.0 alpha:0.7];
+        info.detail = detail;
+        [receiver addSubview:detail];
+        objc_setAssociatedObject(receiver, YTKACEErrorInfoKey, info, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // Skip the reason when YouTube's own labels already say it.
+    BOOL shown = NO;
+    if (fresh && YTKACEErrorReason.length != 0) {
+        NSMutableArray<UIView *> *queue = [receiver.subviews mutableCopy];
+        while (queue.count != 0 && !shown) {
+            UIView *view = queue.firstObject;
+            [queue removeObjectAtIndex:0];
+            if (view == info.detail) continue;
+            [queue addObjectsFromArray:view.subviews];
+            NSString *text = [view isKindOfClass:UILabel.class] ? [(UILabel *)view text]
+                : [view isKindOfClass:UITextView.class] ? [(UITextView *)view text] : nil;
+            if ([text containsString:YTKACEErrorReason]) shown = YES;
+        }
+    }
+    info.detail.text = fresh && YTKACEErrorReason.length != 0 && !shown
+        ? [NSString stringWithFormat:@"%@\n%@", YTKACEErrorReason, YTKACEErrorHint()] : YTKACEErrorHint();
+    info.detail.hidden = NO;
+    [receiver setNeedsLayout];
+}
+
+static void YTKACEErrorShowMessage(UIView *receiver, SEL selector, id message,
+                                   BOOL allowRetry, BOOL showRetry, BOOL background) {
+    ((void (*)(id, SEL, id, BOOL, BOOL, BOOL))OriginalErrorShowMessage)(
+        receiver, selector, message, allowRetry, showRetry, background);
+    YTKACEErrorAttach(receiver);
+}
+
+// Errors from the server's response ("Sign in to confirm you're not a bot"...) come through here.
+static void YTKACEErrorShowReason(UIView *receiver, SEL selector, id reason, id subreason, id learnMore,
+                                  id proceed, id dismiss, BOOL disableOnClick,
+                                  BOOL allowRetry, BOOL showRetry, BOOL background) {
+    ((void (*)(id, SEL, id, id, id, id, id, BOOL, BOOL, BOOL, BOOL))OriginalErrorShowReason)(
+        receiver, selector, reason, subreason, learnMore, proceed, dismiss, disableOnClick,
+        allowRetry, showRetry, background);
+    YTKACEErrorAttach(receiver);
+}
+
+// Both error screens update through here too; catches any other way in.
+static void YTKACEErrorUpdateState(UIView *receiver, SEL selector, BOOL allowRetry, BOOL showRetry, BOOL background) {
+    ((void (*)(id, SEL, BOOL, BOOL, BOOL))OriginalErrorUpdateState)(receiver, selector, allowRetry, showRetry, background);
+    YTKACEErrorAttach(receiver);
+}
+
+// The lowest visible text on the error screen, for screens without YouTube's usual labels.
+static UIView *YTKACEErrorLowestText(UIView *receiver, UIView *skip) {
+    UIView *lowest = nil;
+    NSMutableArray<UIView *> *queue = [receiver.subviews mutableCopy];
+    while (queue.count != 0) {
+        UIView *view = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        if (view == skip || view.hidden || view.alpha < 0.01) continue;
+        [queue addObjectsFromArray:view.subviews];
+        BOOL text = [view isKindOfClass:UILabel.class] ? [(UILabel *)view text].length != 0
+            : [view isKindOfClass:UITextView.class];
+        if (!text) continue;
+        CGRect frame = [view convertRect:view.bounds toView:receiver];
+        if (lowest == nil || CGRectGetMaxY(frame) > CGRectGetMaxY([lowest convertRect:lowest.bounds toView:receiver])) lowest = view;
+    }
+    return lowest;
+}
+
+static void YTKACEErrorLayout(UIView *receiver, SEL selector) {
+    ((void (*)(id, SEL))OriginalErrorLayout)(receiver, selector);
+    YTKACEErrorInfo *info = objc_getAssociatedObject(receiver, YTKACEErrorInfoKey);
+    if (info == nil || info.detail.hidden) return;
+    UIView *retry = YTKACEErrorSubview(receiver, @"errorTapToRetryLabel");
+    UIView *message = YTKACEErrorSubview(receiver, @"errorPlainTextLabel");
+    // Under the lowest text on the screen: retry, the message, or the reason's "Learn more" link.
+    UIView *anchor = YTKACEErrorLowestText(receiver, info.detail);
+    if (anchor == nil) anchor = retry != nil && !retry.hidden ? retry : message;
+    if (anchor == nil) return;
+    const CGFloat width = MIN(CGRectGetWidth(receiver.bounds) - 40.0, 480.0);
+    const CGFloat y = CGRectGetMaxY([anchor convertRect:anchor.bounds toView:receiver]) + 4.0;
+    const CGFloat room = CGRectGetHeight(receiver.bounds) - 6.0 - y;
+    // When there isn't room under YouTube's text, nudge everything up.
+    CGSize size = [info.detail sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)];
+    const CGFloat shift = MAX(0.0, size.height - room);
+    for (UIView *view in receiver.subviews) {
+        if (view == info.detail || CGRectGetHeight(view.frame) >= CGRectGetHeight(receiver.bounds) - 1.0) continue;
+        view.frame = CGRectOffset(view.frame, 0.0, -shift);
+    }
+    info.detail.frame = CGRectMake((CGRectGetWidth(receiver.bounds) - width) / 2.0, y - shift, width, size.height);
+    [receiver bringSubviewToFront:info.detail];
+}
+
 static void YTKACECallOriginalHandleError(id receiver, SEL selector, id error) {
     if (OriginalHandleError != NULL) {
         ((void (*)(id, SEL, id))OriginalHandleError)(receiver, selector, error);
@@ -203,6 +364,7 @@ static NSString *YTKACEPlayerVideoID(id pvc) {
 }
 
 static void YTKACEHandleError(id receiver, SEL selector, id error) {
+    YTKACERememberPlaybackError(error);
     if (YTKACEPlaybackFixMode() == 2) {
         NSError *hlsError = [error isKindOfClass:NSError.class] ? error : nil;
         YTKACEDownloadLog(@"hls", @"player error domain=%@ code=%ld", hlsError.domain ?: @"-",
@@ -371,6 +533,21 @@ void YTKACEInstallPlaybackFixHooks(void) {
     const BOOL handle = YTKACEInstallInstanceHook(
         @"YTMainAppVideoPlayerOverlayViewController", @"handleError:",
         (IMP)YTKACEHandleError, &OriginalHandleError);
+    YTKACEInstallInstanceHook(@"YTErrorPlayerOverlayView",
+        @"showErrorWithMessage:allowTapToRetry:showTapToRetryMessage:showErrorBackground:",
+        (IMP)YTKACEErrorShowMessage, &OriginalErrorShowMessage);
+    YTKACEInstallInstanceHook(@"YTErrorPlayerOverlayView", @"layoutSubviews",
+        (IMP)YTKACEErrorLayout, &OriginalErrorLayout);
+    const BOOL reason = YTKACEInstallInstanceHook(@"YTErrorPlayerOverlayView",
+        @"showErrorWithReason:subreason:learnMore:proceedButton:dismissButton:disableOnClick:"
+         "allowTapToRetry:showTapToRetryMessage:showErrorBackground:",
+        (IMP)YTKACEErrorShowReason, &OriginalErrorShowReason);
+    const BOOL update = YTKACEInstallInstanceHook(@"YTErrorPlayerOverlayView",
+        @"updateStateForNewErrorWithAllowTapToRetry:showTapToRetryMessage:showErrorBackground:",
+        (IMP)YTKACEErrorUpdateState, &OriginalErrorUpdateState);
+    if (!reason || !update) {
+        YTKACEDownloadLog(@"fix", @"error screen hooks missing reason=%d update=%d", reason, update);
+    }
     YTKACEDownloadLog(@"fix", @"hooks time=%d seek=%d handle=%d enabled=%d",
                       time, seek, handle, YTKACEPlaybackFixEnabled());
 }

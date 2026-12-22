@@ -306,8 +306,18 @@ void YTKACEInstallNativeShareHooks(void) {
         @"executeWithCommandContext:handler:",
         (IMP)YTKACEShowShareSheet,
         &OriginalShowShareSheet);
-    YTKACEInstallInstanceHook(@"YTShareEntityEndpointCommandHandler",
+    // Renamed to ...Impl in YouTube 21.46.
+    NSString *shareHandler =
+        NSClassFromString(@"YTShareEntityEndpointCommandHandlerImpl") != Nil
+            ? @"YTShareEntityEndpointCommandHandlerImpl"
+            : @"YTShareEntityEndpointCommandHandler";
+    YTKACEInstallInstanceHook(shareHandler,
                               @"executeWithCommand:entry:fromView:sender:",
                               (IMP)YTKACEShareEntityExecute,
                               &OriginalShareEntityExecute);
+}
+
+// The player's Share button: the iOS share sheet for this link.
+void YTKACEShareLinkNatively(NSURL *URL, UIView *source) {
+    YTKACEPresentNativeShare(URL, source);
 }

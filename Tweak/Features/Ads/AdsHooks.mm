@@ -215,12 +215,11 @@ static NSURLRequest *YTKACETaskRequest(NSURLSessionTask *task) {
 }
 
 static void YTKACEURLSessionTaskResume(NSURLSessionTask *task, SEL selector) {
-    if (YTKACEFeatureEnabled(YTKACENoAdsKey)) {
-        NSURLRequest *request = YTKACETaskRequest(task);
-        if (YTKACEAdsURLIsBlocked(request.URL)) {
-            [task cancel];
-            return;
-        }
+    NSURLRequest *request = YTKACETaskRequest(task);
+    if (YTKACEShouldBlockPlaybackHeartbeat(request.URL) ||
+        (YTKACEFeatureEnabled(YTKACENoAdsKey) && YTKACEAdsURLIsBlocked(request.URL))) {
+        [task cancel];
+        return;
     }
     if (OriginalURLSessionTaskResume != NULL) {
         ((void (*)(id, SEL))OriginalURLSessionTaskResume)(task, selector);
@@ -530,6 +529,19 @@ static id YTKACEReelContentModel(id receiver, SEL selector, id entry) {
     );
 }
 
+// A feed section whose every item is an ad (or that is an ad itself).
+BOOL YTKACESectionIsAllAds(id section) {
+    if (section == nil || !YTKACEFeatureEnabled(YTKACENoAdsKey)) return NO;
+    SEL contentsSelector = @selector(contentsArray);
+    NSArray *contents = [section respondsToSelector:contentsSelector]
+        ? ((id (*)(id, SEL))objc_msgSend)(section, contentsSelector) : nil;
+    if (![contents isKindOfClass:NSArray.class] || contents.count == 0) return YTKACEObjectHasAd(section);
+    for (id item in contents) {
+        if (!YTKACEObjectHasAd(item)) return NO;
+    }
+    return YES;
+}
+
 NSArray *YTKACEFilterAdSections(NSArray *sections) {
     if (!YTKACEFeatureEnabled(YTKACENoAdsKey) ||
         ![sections isKindOfClass:NSArray.class] || sections.count == 0) {
@@ -688,12 +700,17 @@ void YTKACEInstallAdsHooks(void) {
                               @"decorateContext:",
                               (IMP)YTKACEAdsDecorateContext,
                               &OriginalAdsDecorateContext);
-    YTKACEInstallInstanceHook(@"YTAccountScopedAdsInnerTubeContextDecorator",
+    // Renamed to ...Impl in YouTube 21.46.
+    NSString *accountDecorator =
+        NSClassFromString(@"YTAccountScopedAdsInnerTubeContextDecoratorImpl") != Nil
+            ? @"YTAccountScopedAdsInnerTubeContextDecoratorImpl"
+            : @"YTAccountScopedAdsInnerTubeContextDecorator";
+    YTKACEInstallInstanceHook(accountDecorator,
                               @"decorateContext:",
                               (IMP)YTKACEAccountAdsDecorateContext,
                               &OriginalAccountAdsDecorateContext);
     YTKACEInstallAdsDecorateServiceHook(
-        @"YTAccountScopedAdsInnerTubeContextDecorator",
+        accountDecorator,
         (IMP)YTKACEAccountAdsDecorateService,
         &OriginalAccountAdsDecorateService
     );

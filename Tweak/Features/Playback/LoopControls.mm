@@ -3,12 +3,15 @@
 #import "../../Runtime/Preferences.h"
 #import "../../UI/Assets.h"
 #import "../../UI/OverlayButtonHost.h"
+#import "../../Runtime/Localization.h"
+#import "../Downloads/DownloadLog.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <objc/message.h>
 
 static IMP OriginalSetLoopMode;
 static IMP OriginalAutonavInit;
+static void YTKACEApplyLoop(id player, BOOL enabled);
 
 static BOOL YTKACELoopActive(void) {
     return YTKACEFeatureEnabled(YTKACELoopKey) &&
@@ -44,6 +47,8 @@ static BOOL YTKACELoopActive(void) {
     self.button.tintColor = YTKACELoopActive()
         ? UIColor.systemRedColor
         : UIColor.whiteColor;
+    // The ⋯ menu row reads this to show whether loop is on.
+    self.button.accessibilityValue = YTKACELoopActive() ? YTKACELocalized(@"On") : nil;
 }
 
 - (AVPlayer *)playerInLayer:(CALayer *)layer {
@@ -114,6 +119,11 @@ static BOOL YTKACELoopActive(void) {
             controller, loopSelector, enabled ? 2 : 0
         );
     }
+    UIResponder *responder = self.overlay;
+    while (responder != nil && ![NSStringFromClass(responder.class) isEqualToString:@"YTPlayerViewController"]) {
+        responder = responder.nextResponder;
+    }
+    YTKACEApplyLoop(responder, enabled);
     self.player = [self activePlayer];
     self.player.actionAtItemEnd = enabled
         ? AVPlayerActionAtItemEndNone
@@ -122,6 +132,36 @@ static BOOL YTKACELoopActive(void) {
 }
 
 @end
+
+static id YTKACELoopGet(id object, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    if (object == nil || ![object respondsToSelector:selector]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(object, selector);
+}
+
+// Loop one on a player: the overlay's loop mode (YouTube's own repeat) and the
+// video's own looping flag underneath, in case the mode doesn't reach it.
+static void YTKACEApplyLoop(id player, BOOL enabled) {
+    if (player == nil) return;
+    id overlay = YTKACELoopGet(player, @"activeVideoPlayerOverlay");
+    SEL loopSelector = NSSelectorFromString(@"setLoopMode:");
+    if ([overlay respondsToSelector:loopSelector]) {
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(overlay, loopSelector, enabled ? 2 : 0);
+    }
+    id delegate = YTKACELoopGet(YTKACELoopGet(player, @"activeVideo"), @"delegate");
+    SEL loopingSelector = NSSelectorFromString(@"setLoopingEnabled:");
+    if ([delegate respondsToSelector:loopingSelector]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(delegate, loopingSelector, enabled);
+    }
+}
+
+// Each new video: YouTube can reset repeat without going through setLoopMode:,
+// so it's put back here.
+void YTKACELoopVideoActivated(id player) {
+    if (!YTKACELoopActive()) return;
+    YTKACEApplyLoop(player, YES);
+    YTKACEDebugLog(@"loop", @"applied on new video");
+}
 
 static void YTKACESetLoopMode(id receiver, SEL selector, NSInteger mode) {
     NSInteger effective = YTKACELoopActive() ? 2 : mode;
