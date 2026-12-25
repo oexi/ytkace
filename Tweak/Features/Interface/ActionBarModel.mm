@@ -3,6 +3,7 @@
 #import <string>
 #import <vector>
 #import <algorithm>
+#import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
 #import "../../Runtime/Localization.h"
@@ -494,6 +495,7 @@ static id YTKACEOwnLikeEntity(id entity) {
 }
 
 static void YTKACEPendingAddEntity(id receiver, SEL selector, id entity, id options) {
+    entity = YTKACECommentWithTranslateButton(entity);
     ((void (*)(id, SEL, id, id))OriginalPendingAddEntity)(receiver, selector, entity, options);
     id own = YTKACEOwnLikeEntity(entity);
     if (own != nil) ((void (*)(id, SEL, id, id))OriginalPendingAddEntity)(receiver, selector, own, options);
@@ -1125,7 +1127,7 @@ static NSData *YTKACEWithoutProducts(NSData *data, NSString *source) {
 static NSData *YTKACERewrittenResponse(NSData *data) {
     static const char marker[] = "id.video.like.button";
     if (data.length == 0 || !YTKACEFeatureEnabled(@"YTKACE.Preference.Enabled")) return data;
-    data = YTKACEWithoutProducts(data, @"watch");
+    data = YTKACEResponseWithTranslateKeys(YTKACEWithoutProducts(data, @"watch"));
     NSArray *order = YTKACEPreferenceObject(@"YTKACE.Preference.ActionBar.Order");
     if (![order isKindOfClass:NSArray.class]) order = @[];
     NSMutableSet *hidden = [NSMutableSet set];
@@ -1187,7 +1189,9 @@ static id YTKACESearchInit(id receiver, SEL selector, NSData *data, id registry,
 }
 
 static id YTKACEBrowseInit(id receiver, SEL selector, NSData *data, id registry, NSError **error) {
-    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Enabled")) data = YTKACEWithoutProducts(data, @"browse");
+    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Enabled")) {
+        data = YTKACEResponseWithTranslateKeys(YTKACEWithoutProducts(data, @"browse"));
+    }
     return ((id (*)(id, SEL, id, id, NSError **))OriginalBrowseInit)(receiver, selector, data, registry, error);
 }
 

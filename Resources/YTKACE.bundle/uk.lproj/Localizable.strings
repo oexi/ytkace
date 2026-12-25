@@ -1233,7 +1233,10 @@
 "Repeating video" = "Повтор відео";
 "Remove Comment GIFs" = "Прибрати GIF з коментарів";
 "Comment Translation Language" = "Мова перекладу коментарів";
-"Tapping Translate on a comment always uses this language, whatever YouTube picks." = "Кнопка перекладу в коментарях завжди використовує цю мову, хоч би що обрав YouTube.";
+"Comments in any other language get a Translate button for this one. Holding a comment works too." = "Коментарі іншими мовами матимуть кнопку перекладу цією мовою. Можна також утримувати коментар.";
+"Translate" = "Перекласти";
+"Translating…" = "Переклад…";
+"Couldn't translate this comment." = "Не вдалося перекласти цей коментар.";
 "Translate to %@" = "Перекласти: %@";
 "Chinese (Simplified)" = "Китайська (спрощена)";
 "Chinese (Traditional)" = "Китайська (традиційна)";

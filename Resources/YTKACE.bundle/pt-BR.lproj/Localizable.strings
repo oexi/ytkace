@@ -1234,7 +1234,10 @@
 "Repeating video" = "Repetindo o vídeo";
 "Remove Comment GIFs" = "Remover GIFs dos comentários";
 "Comment Translation Language" = "Idioma da tradução de comentários";
-"Tapping Translate on a comment always uses this language, whatever YouTube picks." = "O botão Traduzir dos comentários sempre usa este idioma, seja qual for a escolha do YouTube.";
+"Comments in any other language get a Translate button for this one. Holding a comment works too." = "Comentários em outros idiomas ganham um botão para traduzir para este. Também dá para tocar e segurar o comentário.";
+"Translate" = "Traduzir";
+"Translating…" = "Traduzindo…";
+"Couldn't translate this comment." = "Não foi possível traduzir este comentário.";
 "Translate to %@" = "Traduzir: %@";
 "Chinese (Simplified)" = "Chinês (simplificado)";
 "Chinese (Traditional)" = "Chinês (tradicional)";

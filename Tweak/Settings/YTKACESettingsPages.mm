@@ -2271,7 +2271,7 @@ static NSDictionary *YTKACEWatchPageDefinition(void) {
             YTKACEToggle(@"Remove Comment Guidelines", @"YTKACE.Preference.Overlay.CommentGuidelinesHidden", @"", @""),
             YTKACEToggle(@"Remove Comment GIFs", @"YTKACE.Preference.Overlay.CommentGIFsHidden", @"", @""),
             YTKACEPickerDetail(@"Comment Translation Language",
-                               @"Tapping Translate on a comment always uses this language, whatever YouTube picks.",
+                               @"Comments in any other language get a Translate button for this one. Holding a comment works too.",
                                YTKACECommentTranslateLanguageKey,
                                YTKACECommentTranslateNames(), YTKACECommentTranslateCodes(), 0),
             YTKACEToggleDetail(@"Remove Join Button", @"The channel membership button under videos and on Shorts.",

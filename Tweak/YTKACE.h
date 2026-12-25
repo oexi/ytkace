@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 
+@class UIViewController;
 @class UIView;
 @class CALayer;
 @class UIImage;
@@ -149,6 +150,10 @@ void YTKACEInstallCommentTranslationHooks(void);
 FOUNDATION_EXPORT NSString * const YTKACECommentTranslateLanguageKey;
 NSArray<NSString *> *YTKACECommentTranslateNames(void);
 NSArray<NSString *> *YTKACECommentTranslateCodes(void);
+NSString *YTKACECommentTranslateTitle(void);
+void YTKACETranslateComment(NSString *text, UIViewController *controller);
+id _Nullable YTKACECommentWithTranslateButton(id _Nullable entity);
+NSData * _Nullable YTKACEResponseWithTranslateKeys(NSData * _Nullable data);
 NSAttributedString * _Nullable YTKACECommentTranslateText(id node, NSAttributedString * _Nullable value);
 void YTKACEInstallProfilePictureHooks(void);
 void YTKACEInstallPostImageSaverHooks(void);

@@ -215,6 +215,7 @@ static NSString *YTKACECommentTextForView(UIView *view) {
     UIImpactFeedbackGenerator *feedback =
         [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [feedback impactOccurred];
+    UIViewController *controller = YTKACEControllerForView(view);
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:nil
         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Copy Comment")
@@ -224,11 +225,14 @@ static NSString *YTKACECommentTextForView(UIView *view) {
                 [UINotificationFeedbackGenerator new];
             [confirmation notificationOccurred:UINotificationFeedbackTypeSuccess];
         }]];
+    [menu addAction:[UIAlertAction actionWithTitle:YTKACECommentTranslateTitle()
+        style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            YTKACETranslateComment(text, controller);
+        }]];
     [menu addAction:[UIAlertAction actionWithTitle:YTKACELocalized(@"Cancel")
         style:UIAlertActionStyleCancel handler:nil]];
     menu.popoverPresentationController.sourceView = view;
     menu.popoverPresentationController.sourceRect = view.bounds;
-    UIViewController *controller = YTKACEControllerForView(view);
     if (controller.presentedViewController == nil) {
         [controller presentViewController:menu animated:YES completion:nil];
     }
