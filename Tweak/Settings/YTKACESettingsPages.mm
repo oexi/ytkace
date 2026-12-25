@@ -106,6 +106,25 @@ static NSDictionary *YTKACEPickerDetail(NSString *title,
     };
 }
 
+// Rows marked "showWhen" @{key: value} only while that setting has that value.
+static NSArray<NSArray<NSDictionary *> *> *YTKACEVisibleSections(NSArray<NSArray<NSDictionary *> *> *sections) {
+    NSMutableArray *visible = [NSMutableArray arrayWithCapacity:sections.count];
+    for (NSArray<NSDictionary *> *section in sections) {
+        NSMutableArray *rows = [NSMutableArray arrayWithCapacity:section.count];
+        for (NSDictionary *item in section) {
+            NSDictionary *when = [item isKindOfClass:NSDictionary.class] ? item[@"showWhen"] : nil;
+            BOOL shown = YES;
+            for (NSString *key in when) {
+                id value = YTKACEPreferenceObject(key);
+                if (![value isEqual:when[key]]) shown = NO;
+            }
+            if (shown) [rows addObject:item];
+        }
+        [visible addObject:rows];
+    }
+    return visible;
+}
+
 static NSDictionary *YTKACEPicker(NSString *title,
                                    NSString *key,
                                    NSArray<NSString *> *titles,
@@ -626,6 +645,8 @@ static BOOL YTKACESettingsPageIsClear(UIViewController *controller) {
 
 @implementation YTKACEOptionsController {
     NSArray<NSArray<NSDictionary *> *> *_sections;
+    // Every row, including ones shown only for a certain value of another setting.
+    NSArray<NSArray<NSDictionary *> *> *_allSections;
     NSArray<NSString *> *_sectionTitles;
     NSInteger _pickerMode;
     NSString *_importCategory;
@@ -648,14 +669,26 @@ static BOOL YTKACESettingsPageIsClear(UIViewController *controller) {
     self = [super initWithStyle:UITableViewStylePlain];
     if (self != nil) {
         self.title = title;
-        _sections = [sections copy];
+        _allSections = [sections copy];
+        _sections = YTKACEVisibleSections(_allSections);
         _sectionTitles = [sectionTitles copy];
     }
     return self;
 }
 
+// A row with "showWhen" (a setting and the value it needs) shows only while that setting has it.
+- (void)visibleRowsChanged:(__unused NSNotification *)notification {
+    if (_allSections == nil) return;
+    NSArray *visible = YTKACEVisibleSections(_allSections);
+    if ([visible isEqualToArray:_sections]) return;
+    _sections = visible;
+    [self.tableView reloadData];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(visibleRowsChanged:)
+                                               name:YTKACEPreferencesDidChangeNotification object:nil];
     self.tableView.cellLayoutMarginsFollowReadableWidth = NO;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = 50.0;
@@ -1167,7 +1200,8 @@ willDisplayHeaderView:(UIView *)view
 - (void)reloadSetupSections {
     NSDictionary *definition = YTKACESetupDefinition();
     const NSUInteger before = _sections.count;
-    _sections = [definition[@"sections"] copy];
+    _allSections = [definition[@"sections"] copy];
+    _sections = YTKACEVisibleSections(_allSections);
     _sectionTitles = [YTKACELocalizedList(definition[@"headers"]) copy];
     const NSUInteger after = _sections.count;
     if (after > before) {
@@ -1534,7 +1568,8 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
 
 - (void)replaceSections:(NSArray<NSArray<NSDictionary *> *> *)sections
           sectionTitles:(NSArray<NSString *> *)sectionTitles {
-    _sections = [sections copy];
+    _allSections = [sections copy];
+    _sections = YTKACEVisibleSections(_allSections);
     _sectionTitles = [sectionTitles copy];
     [self.tableView reloadData];
 }
@@ -1857,6 +1892,9 @@ static NSDictionary *YTKACESponsorBlockDefinition(void) {
         YTKACEToggleDetail(@"Full Video Label",
                            @"Tell you when the whole video is one category, like an ad.",
                            @"YTKACE.Preference.SponsorBlock.FullVideoLabel"),
+        YTKACEToggleDetail(@"Private Lookups",
+                           @"Find segments without sending SponsorBlock the exact video (K-anonymity).",
+                           @"YTKACE.Preference.SponsorBlock.PrivateLookups"),
         YTKACEActionDetail(@"User ID", @"See, copy or replace the private ID used to vote and submit.",
                            ^(UIViewController *controller) {
             YTKACEEditSponsorUserID(controller);
@@ -1909,6 +1947,32 @@ static NSDictionary *YTKACESponsorBlockDefinition(void) {
     return YTKACEPageDefinition(@"sponsorblock", @"SponsorBlock", sections, titles);
 }
 
+// Every language by its own name, so the list needs no translations.
+static NSString *YTKACEAudioLanguageName(NSString *code) {
+    NSString *base = [code componentsSeparatedByString:@"-"].firstObject;
+    NSLocale *locale = [NSLocale localeWithLocaleIdentifier:base];
+    NSString *name = [locale localizedStringForLanguageCode:base];
+    if (name.length == 0) return code;
+    return [[[name substringToIndex:1] uppercaseStringWithLocale:locale]
+        stringByAppendingString:[name substringFromIndex:1]];
+}
+
+static NSDictionary *YTKACEAudioLanguagePicker(void) {
+    NSArray<NSString *> *codes = @[@"en", @"es", @"pt", @"fr", @"de", @"it", @"nl", @"pl", @"tr", @"ru", @"uk",
+        @"ar", @"hi", @"id", @"vi", @"th", @"ja", @"ko", @"zh", @"bn", @"bg", @"cs", @"da", @"el", @"et", @"fa",
+        @"fi", @"fil", @"gu", @"he", @"hr", @"hu", @"kk", @"kn", @"lt", @"lv", @"ml", @"mr", @"ms", @"no", @"pa",
+        @"ro", @"sk", @"sl", @"sr", @"sv", @"sw", @"ta", @"te", @"ur"];
+    NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithObject:[NSString stringWithFormat:@"%@ (%@)",
+        YTKACELocalized(@"Default"), YTKACEAudioLanguageName(YTKACEYouTubeRequestLanguage())]];
+    for (NSString *code in codes) [titles addObject:YTKACEAudioLanguageName(code)];
+    NSMutableDictionary *item = [YTKACEPicker(@"Track Language", @"YTKACE.Preference.Playback.AudioLanguage", @[],
+        [@[@""] arrayByAddingObjectsFromArray:codes], 0, @"", @"") mutableCopy];
+    item[@"titles"] = titles;
+    // Only for "Choose Language".
+    item[@"showWhen"] = @{@"YTKACE.Preference.Playback.AudioTrack": @2};
+    return item;
+}
+
 static NSDictionary *YTKACEPlayerDefinition(void) {
     return YTKACEPageDefinition(@"player", @"Player", @[
         @[
@@ -1957,8 +2021,12 @@ static NSDictionary *YTKACEPlayerDefinition(void) {
             YTKACEToggleDetail(@"Background Audio",
                                @"Keep playing when you leave the app or lock the screen.",
                                YTKACEBackgroundPlaybackKey),
-            YTKACEToggleDetail(@"Original Audio", @"Play the video's own language instead of an AI dub.",
-                               @"YTKACE.Preference.Playback.OriginalAudio"),
+            YTKACEPicker(@"Audio Track", @"YTKACE.Preference.Playback.AudioTrack",
+                         @[@"Default", @"Original Audio", @"Choose Language"], @[@0, @1, @2], 0, @"", @""),
+            YTKACEAudioLanguagePicker(),
+            YTKACEToggleDetail(@"Skip Auto-Dubs",
+                               @"Plays the original audio instead of YouTube's automatic dub. Dubs from the channel stay.",
+                               @"YTKACE.Preference.Playback.AutoDubsSkipped"),
             YTKACEToggleDetail(@"Lock Hold Speed", @"The hold speed stays after you let go.",
                                @"YTKACE.Preference.Player.HoldSpeedLock"),
             YTKACEToggleDetail(@"Turn Off Hold to Speed Up", @"Holding the video does nothing.",
@@ -2379,7 +2447,10 @@ static NSDictionary *YTKACEShortsOptionsDefinition(void) {
             YTKACEToggle(@"Remove Ask", @"YTKACE.Preference.Shorts.AskHidden", @"", @""),
             YTKACEPickerDetail(@"Download Button Position", @"Needs Download Button turned on in Downloads.",
                          @"YTKACE.Preference.Shorts.DownloadPosition",
-                         @[@"Top Corner", @"Action Buttons"], @[@0, @1], 0)
+                         @[@"Top Corner", @"Action Buttons"], @[@0, @1], 0),
+            YTKACEToggleDetail(@"Hide Download in Fullscreen",
+                               @"Hides the download button when you pinch out or use Clear Screen.",
+                               @"YTKACE.Preference.Shorts.DownloadHiddenFullscreen")
         ],
         @[
             YTKACEToggleDetail(@"Remove Channel", @"The channel picture and name.",
@@ -2448,7 +2519,8 @@ static NSDictionary *YTKACEGlassOptionsDefinition(void) {
                                @[@"Default", @"YTKACE", @"YTKACE Compact", @"YouTube Glass", @"Off"],
                                @[@0, @1, @4, @2, @3],
                                YTKACETabBarOwnGlass() ? 1 : 0),
-            YTKACEToggle(@"Top Bar Buttons", @"YTKACE.Preference.Glass.TopBar", @"", @""),
+            YTKACEPicker(@"Top Bar Buttons", @"YTKACE.Preference.Glass.TopBar",
+                         @[@"Off", @"Grouped", @"Individual"], @[@0, @1, @2], 0, @"", @""),
             YTKACEToggle(@"Menus and Sheets", @"YTKACE.Preference.Glass.Menus", @"", @""),
             YTKACEToggle(@"YTKACE Toasts and Popups", @"YTKACE.Preference.Glass.Notices", @"", @""),
             YTKACEToggle(@"Player Buttons", @"YTKACE.Preference.Glass.Player", @"", @"")
@@ -2907,21 +2979,29 @@ NSArray<NSDictionary *> *YTKACEAllPageDefinitions(void) {
             if (definition != nil) [pages addObject:definition];
         }
     }
+    // The Tab Bar page is its own screen (YTKACETabEditorController); these rows follow its main
+    // section in the same order, so a search result opens on the right row.
+    NSMutableArray *tabRows = [NSMutableArray array];
+    if (DUOIsDuo()) {
+        [tabRows addObject:YTKACEWithFooter(YTKACEToggle(@"iPhone Duo System Tab Bar", @"YTKACE.Preference.Tabs.DuoNativeBar", @"", @""),
+                                            @"Shows the tabs in the iPhone Duo's own tab bar: the vertical bar, which expands with labels when held, or the floating bar at the bottom when unfolded upright.")];
+    }
+    [tabRows addObjectsFromArray:@[
+        YTKACEToggle(@"Hide Tab Labels", @"YTKACE.Preference.Tabs.LabelsHidden", @"", @""),
+        YTKACEToggleDetail(@"Keep Tab Bar Visible", @"Don't hide the tab bar while scrolling.",
+                           @"YTKACE.Preference.Tabs.KeepVisible"),
+        YTKACEToggle(@"Don't Open App in Shorts", @"YTKACE.Preference.Shorts.PreventAutoOpen", @"", @""),
+        YTKACEPicker(@"Frosted Tab Bar", @"YTKACE.Preference.Tabs.Frosted",
+                     @[@"Default", @"On", @"Off"], @[@0, @1, @2], 0, @"", @""),
+        YTKACEPicker(@"Selected Tab Color", @"YTKACE.Preference.Tabs.SelectedTint",
+                     @[@"Off", @"Text Only", @"Text and Icon"],
+                     @[@0, @1, @2], 0, @"", @""),
+        YTKACEColor(@"Color", @"YTKACE.Preference.Tabs.SelectedTintColor", @"#0A84FF"),
+        YTKACEToggleDetail(@"Hide Tab Dots", @"Hide the red dot on tabs with new content.",
+                           @"YTKACE.Preference.Tabs.DotsHidden")
+    ]];
     [pages addObject:YTKACEPageDefinition(@"tabs", @"Tabs", @[
-        @[
-            YTKACEWithFooter(YTKACEToggle(@"iPhone Duo System Tab Bar", @"YTKACE.Preference.Tabs.DuoNativeBar", @"", @""),
-                             @"Shows the tabs in the iPhone Duo's own tab bar: the vertical bar, which expands with labels when held, or the floating bar at the bottom when unfolded upright."),
-            YTKACEToggle(@"Hide Tab Labels", @"YTKACE.Preference.Tabs.LabelsHidden", @"", @""),
-            YTKACEToggleDetail(@"Hide Tab Dots", @"Hide the red dot on tabs with new content.",
-                               @"YTKACE.Preference.Tabs.DotsHidden"),
-            YTKACEToggle(@"Don't Open App in Shorts", @"YTKACE.Preference.Shorts.PreventAutoOpen", @"", @""),
-            YTKACEPicker(@"Frosted Tab Bar", @"YTKACE.Preference.Tabs.Frosted",
-                         @[@"Default", @"On", @"Off"], @[@0, @1, @2], 0, @"", @""),
-            YTKACEPicker(@"Selected Tab Color", @"YTKACE.Preference.Tabs.SelectedTint",
-                         @[@"Off", @"Text Only", @"Text and Icon"],
-                         @[@0, @1, @2], 0, @"", @""),
-            YTKACEColor(@"Color", @"YTKACE.Preference.Tabs.SelectedTintColor", @"#0A84FF")
-        ]
+        tabRows
     ], @[YTKACELocalized(@"MAIN")])];
     return pages;
 }

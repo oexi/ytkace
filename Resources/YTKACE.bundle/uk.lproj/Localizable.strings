@@ -1326,7 +1326,11 @@
 "Turn Off Hold to Speed Up" = "Вимкнути прискорення утриманням";
 "Holding the video does nothing." = "Утримання відео нічого не робить.";
 "Original Audio" = "Оригінальна озвучка";
-"Play the video's own language instead of an AI dub." = "Відтворювати мову оригіналу замість ШІ-дубляжу.";
+"Audio Track" = "Звукова доріжка";
+"Choose Language" = "Вибрати мову";
+"Track Language" = "Мова доріжки";
+"Skip Auto-Dubs" = "Пропускати автодубляж";
+"Plays the original audio instead of YouTube's automatic dub. Dubs from the channel stay." = "Вмикає оригінал замість автодубляжу YouTube. Дубляж від каналу лишається.";
 "24-Hour End Time" = "24-годинний час завершення";
 "Time Left" = "Час, що лишився";
 "Tap to Switch" = "Торкнутися для зміни";
@@ -1386,3 +1390,14 @@
 "Remove Mute Button" = "Прибрати кнопку звуку";
 "The volume button that shows when you pause a Short." = "Кнопка звуку, що з’являється на паузі.";
 "The ✦ button in the top bar." = "Кнопка ✦ на верхній панелі.";
+"Tap a button in ⋯ to rename it." = "Торкніться кнопки в ⋯, щоб перейменувати її.";
+"Grouped" = "Разом";
+"Individual" = "Окремо";
+"Everything" = "Усе";
+"Settings Only" = "Лише налаштування";
+"Disable Ambient Mode" = "Вимкнути режим підсвічування";
+"Remove the colored glow around videos." = "Прибирає кольорове сяйво навколо відео.";
+"Private Lookups" = "Приватні запити";
+"Find segments without sending SponsorBlock the exact video (K-anonymity)." = "Знаходить сегменти, не надсилаючи SponsorBlock точне відео (K-anonymity).";
+"Hide Download in Fullscreen" = "Сховати завантаження на весь екран";
+"Hides the download button when you pinch out or use Clear Screen." = "Ховає кнопку завантаження, коли розводите пальці або очищаєте екран.";

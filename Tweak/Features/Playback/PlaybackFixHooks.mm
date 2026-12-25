@@ -187,14 +187,22 @@ static IMP OriginalErrorShowReason;
 static IMP OriginalErrorUpdateState;
 static const void *YTKACEErrorInfoKey = &YTKACEErrorInfoKey;
 
-static void YTKACERememberPlaybackError(id error) {
+static void YTKACERememberPlaybackError(id error, NSString *videoID) {
     if (![error isKindOfClass:NSError.class]) return;
     NSMutableArray<NSString *> *chain = [NSMutableArray array];
     NSString *reason = nil;
     BOOL network = NO;
     NSError *current = error;
+    NSMutableArray<NSString *> *details = [NSMutableArray array];
     for (int depth = 0; current != nil && depth < 6; depth++) {
         [chain addObject:[NSString stringWithFormat:@"%@ %ld", current.domain, (long)current.code]];
+        // Everything else the error carries (HTTP status, URL, server message), short.
+        for (NSString *key in current.userInfo) {
+            if ([key isEqualToString:NSUnderlyingErrorKey] || [key isEqualToString:NSLocalizedDescriptionKey]) continue;
+            NSString *value = [[current.userInfo[key] description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+            if (value.length > 160) value = [[value substringToIndex:160] stringByAppendingString:@"…"];
+            [details addObject:[NSString stringWithFormat:@"%@=%@", key, value]];
+        }
         if ([current.domain isEqualToString:NSURLErrorDomain]) network = YES;
         NSString *text = current.userInfo[NSLocalizedDescriptionKey];
         if ([text isKindOfClass:NSString.class] && text.length != 0) reason = text;
@@ -204,7 +212,14 @@ static void YTKACERememberPlaybackError(id error) {
     YTKACEErrorChain = [chain componentsJoinedByString:@" > "];
     YTKACEErrorNetwork = network;
     YTKACEErrorTime = CFAbsoluteTimeGetCurrent();
-    YTKACEDownloadLog(@"fix", @"player error %@ reason=%@", YTKACEErrorChain, reason ?: @"-");
+    // The player can't always say which video failed: the last one switched to TV Streams.
+    double tvAgo = 0.0;
+    NSString *tvVideo = YTKACETVLastSwappedVideo(&tvAgo);
+    NSString *tvNote = tvVideo != nil ? [NSString stringWithFormat:@" tv=%@ %.0fs ago", tvVideo, tvAgo] : @"";
+    if (videoID == nil && tvVideo != nil) videoID = [tvVideo stringByAppendingString:@" (last tv)"];
+    YTKACEDownloadLog(@"fix", @"player error video=%@ mode=%ld%@ %@ reason=%@", videoID ?: @"?", (long)YTKACEPlaybackFixMode(),
+                      tvNote, YTKACEErrorChain, reason ?: @"-");
+    if (details.count != 0) YTKACEDownloadLog(@"fix", @"error details %@", [details componentsJoinedByString:@" | "]);
 }
 
 static NSString *YTKACEErrorHint(void) {
@@ -363,8 +378,16 @@ static NSString *YTKACEPlayerVideoID(id pvc) {
     return nil;
 }
 
+static NSString *YTKACEPlayerVideoID(id pvc);
+
 static void YTKACEHandleError(id receiver, SEL selector, id error) {
-    YTKACERememberPlaybackError(error);
+    // Which video failed, for the log: the receiver or the player above it.
+    NSString *failedVideo = YTKACEPlayerVideoID(receiver);
+    SEL parentSelector = NSSelectorFromString(@"parentViewController");
+    if (failedVideo == nil && [receiver respondsToSelector:parentSelector]) {
+        failedVideo = YTKACEPlayerVideoID(((id (*)(id, SEL))objc_msgSend)(receiver, parentSelector));
+    }
+    YTKACERememberPlaybackError(error, failedVideo);
     if (YTKACEPlaybackFixMode() == 2) {
         NSError *hlsError = [error isKindOfClass:NSError.class] ? error : nil;
         YTKACEDownloadLog(@"hls", @"player error domain=%@ code=%ld", hlsError.domain ?: @"-",

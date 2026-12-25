@@ -49,6 +49,7 @@ void YTKACEInstallAutoplayHooks(void);
 void YTKACEOpenPausedVideoActivated(id player);
 void YTKACEFullscreenVideoActivated(id player);
 void YTKACELoopVideoActivated(id player);
+NSTimeInterval YTKACESecondsSinceTouch(void);
 id _Nullable YTKACESponsorActiveController(void);
 BOOL YTKACEQueueVideoIsLive(NSString * _Nullable videoID, id _Nullable player);
 void YTKACEInstallCaptionHooks(void);
@@ -69,6 +70,8 @@ void YTKACECaptionsSnapshot(id player);
 void YTKACECaptionsRestore(id player);
 void YTKACEApplyPreferredCaptionLanguage(id player);
 NSInteger YTKACECaptionsMode(void);
+BOOL YTKACECaptionsChosen(id video);
+void YTKACECaptionsVideoActivated(id player);
 void YTKACEInstallSleepTimerHooks(void);
 void YTKACEInstallDoubleTapHooks(void);
 void YTKACEInstallVideoZoomHooks(void);
@@ -84,6 +87,7 @@ void YTKACESetShortsOverlayFullscreen(UIView *overlay, BOOL fullscreen);
 void YTKACESetShortsElementsFullscreen(UIView *container, BOOL fullscreen);
 UIView *YTKACEShortsContainerForView(UIView *view, UIView *fallbackRoot);
 BOOL YTKACEShortsNewFullscreenActive(void);
+void YTKACERefreshShortsDownloadButtons(void);
 void YTKACERegisterFadedShortsContainer(UIView *container);
 void YTKACEFadeShortsElement(UIView *element);
 BOOL YTKACEShortsPivotShowBlocked(void);
@@ -102,6 +106,8 @@ void YTKACEInstallUpdateCheck(void);
 BOOL YTKACETVPlaybackEnabled(void);
 void YTKACETVPrefetch(NSString * _Nullable videoID);
 NSURLRequest * _Nullable YTKACETVRewriteStreamRequest(NSURLRequest * _Nullable request, NSData * _Nullable rawBody);
+// The last video switched to TV Streams (nil if none) and how long ago, for logs.
+NSString * _Nullable YTKACETVLastSwappedVideo(double * _Nullable secondsAgo);
 NSInteger YTKACEPlaybackFixMode(void);
 id _Nullable YTKACEHLSOriginalResponse(NSString * _Nullable videoID);
 BOOL YTKACEHLSBeginFallback(NSString * _Nullable videoID, void (^ _Nonnull ready)(BOOL available));
@@ -172,6 +178,8 @@ NSString * _Nonnull YTKACETVUserAgentForResponse(id _Nullable response);
 BOOL YTKACETVResponseSignedIn(id _Nullable response);
 NSString * _Nullable YTKACEYouTubeAuthHeader(void);
 NSDictionary<NSString *, NSString *> * _Nonnull YTKACETVHeaders(NSString * _Nullable visitor);
+// Whether a TV fetch for this video is on a retry right now.
+BOOL YTKACETVFetchRetrying(NSString * _Nonnull videoID);
 void YTKACETVFetchPlayerResponse(NSString * _Nonnull videoID,
     void (^ _Nonnull completion)(id _Nullable response, NSString * _Nullable visitor, NSError * _Nullable error));
 NSString * _Nonnull YTKACESolveURLParameterN(NSString * _Nullable playerID, NSString * _Nullable playerJS,
