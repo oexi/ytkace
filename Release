@@ -1,0 +1,18 @@
+Origin: YTKACE
+Label: YTKACE
+Suite: stable
+Version: 1.0
+Codename: ios
+Architectures: iphoneos-arm64 iphoneos-arm64e
+Components: main
+Description: YTKACE - open-source YouTube enhancement for iOS
+Date: Fri, 25 Dec 2026 16:16:39 GMT
+MD5Sum:
+ 81dcbf7ce55f1550ec6377315e57c7aa 2494 Packages
+ dd9cde65c72fdb2eef897b2f446a7c90 808 Packages.gz
+SHA1:
+ 78710dbe2fce9d7e9e14d8a19908de40eaba32fe 2494 Packages
+ 4d8a06e9eab1e83a75ddecc81b7038b94a3f10d9 808 Packages.gz
+SHA256:
+ a04e2faad4503d60ef0b809ba79724e0eaf7022730da80787f43714f73235c98 2494 Packages
+ bb6d5e6cfb37579d1835b6daaf490c21b488f4ed4767d223fe6a23067d4e0bdd 808 Packages.gz
